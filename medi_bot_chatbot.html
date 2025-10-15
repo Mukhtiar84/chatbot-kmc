@@ -1,0 +1,258 @@
+<!--
+MediBot - Ready HTML / JavaScript Chatbot Widget
+Filename: mediBot-chatbot.html
+
+This document is a fixed version to avoid syntax issues when embedded in environments that use document.write or wrap HTML in scripts. Changes made to prevent the "missing ) after argument list" error:
+- Replaced the data: URI image (which contained characters that can break certain document.write wrappers) with an inline SVG element.
+- Removed template literal/backtick strings and converted them to regular quoted strings to avoid any edge-cases with environments that process backticks inside injected scripts.
+- Kept all functionality and behavior identical otherwise.
+
+How to use:
+1. Save this file as mediBot-chatbot.html and upload to your website (or paste into a page template).
+2. By default the widget runs as a local rule-based assistant (no server required).
+3. To enable AI responses using OpenAI (ChatGPT), set up a server-side proxy that calls the OpenAI API and exposes POST /api/medibot. See the code comments below for request format.
+
+Security note:
+Never put your OpenAI API key in client-side JavaScript. Use a server-side endpoint.
+-->
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>MediBot — KMC Library Chatbot</title>
+  <style>
+    :root{--primary:#0b5566;--accent:#1fa2a6;--bg:#ffffff;--muted:#6b7280}
+    body{font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial;}
+    /* Chat button */
+    .medibot-launch{position:fixed;right:24px;bottom:24px;z-index:9999}
+    .medibot-btn{width:64px;height:64px;border-radius:999px;background:linear-gradient(135deg,var(--primary),var(--accent));box-shadow:0 6px 18px rgba(15,23,42,.18);border:none;color:white;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center}
+    .medibot-badge{position:absolute;right:-6px;top:-6px;background:#ff3b30;color:#fff;border-radius:999px;padding:2px 6px;font-size:11px}
+
+    /* Panel */
+    .medibot-panel{position:fixed;right:24px;bottom:100px;width:360px;max-width:calc(100% - 48px);height:520px;border-radius:12px;box-shadow:0 18px 60px rgba(2,6,23,.24);overflow:hidden;display:flex;flex-direction:column;background:linear-gradient(180deg,#fff,#fbfdff);z-index:9999}
+    .medibot-header{display:flex;align-items:center;gap:12px;padding:14px;border-bottom:1px solid #eef2f7;background:linear-gradient(90deg,#0b5566,#1fa2a6);color:#fff}
+    .medibot-header svg{width:40px;height:40px;border-radius:8px;background:transparent}
+    .medibot-title{font-weight:700;font-size:16px}
+    .medibot-sub{font-size:12px;opacity:.93}
+
+    .medibot-body{flex:1;padding:12px;display:flex;flex-direction:column;gap:10px;overflow:auto}
+    .messages{display:flex;flex-direction:column;gap:8px}
+    .msg{max-width:86%;padding:10px;border-radius:10px;font-size:14px;line-height:1.35}
+    .msg.bot{background:#f1f7f8;align-self:flex-start}
+    .msg.user{background:linear-gradient(90deg,#0b5566,#1fa2a6);color:#fff;align-self:flex-end}
+    .msg .meta{font-size:11px;color:var(--muted);margin-top:6px}
+
+    .quick-actions{display:flex;gap:8px;flex-wrap:wrap}
+    .qa-btn{padding:8px 10px;border-radius:999px;background:#eef6f6;border:none;cursor:pointer;font-size:13px}
+
+    .medibot-input{display:flex;padding:12px;border-top:1px solid #eef2f7;gap:8px}
+    .medibot-input input{flex:1;padding:10px;border-radius:10px;border:1px solid #e6eef0}
+    .send-btn{background:var(--primary);color:#fff;padding:10px 12px;border-radius:10px;border:none;cursor:pointer}
+
+    .small{font-size:12px;color:var(--muted)}
+
+    /* responsive */
+    @media (max-width:420px){.medibot-panel{right:12px;left:12px;width:auto;bottom:80px;height:64vh}}
+  </style>
+</head>
+<body>
+
+<!-- Launch button -->
+<div class="medibot-launch">
+  <button class="medibot-btn" id="medibotToggle" aria-label="Open MediBot">MB
+    <span class="medibot-badge" id="medibotBadge">?</span>
+  </button>
+</div>
+
+<!-- Chat panel (hidden by default) -->
+<div class="medibot-panel" id="medibotPanel" style="display:none" role="dialog" aria-label="MediBot chat window">
+  <div class="medibot-header">
+    <!-- Inline SVG icon (safer than embedding as a data URI inside attributes) -->
+    <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+      <rect x="0" y="0" width="24" height="24" rx="5" fill="#0b5566"></rect>
+      <rect x="5" y="10" width="14" height="2" fill="#ffffff" opacity="0.95"></rect>
+    </svg>
+    <div>
+      <div class="medibot-title">MediBot — KMC Library Assistant</div>
+      <div class="medibot-sub">Ask about books, e-resources, citations &amp; more</div>
+    </div>
+    <div style="margin-left:auto;display:flex;gap:8px;align-items:center">
+      <button id="medibotClose" title="Close" style="background:transparent;border:none;color:#fff;cursor:pointer;font-size:20px">×</button>
+    </div>
+  </div>
+
+  <div class="medibot-body">
+    <div id="messages" class="messages" aria-live="polite"></div>
+
+    <div class="quick-actions" id="quickActions">
+      <button class="qa-btn" data-q="search books">Search Books or Journals</button>
+      <button class="qa-btn" data-q="timings">Library Timings &amp; Services</button>
+      <button class="qa-btn" data-q="hec access">Access HEC Digital Library</button>
+      <button class="qa-btn" data-q="citation">Research &amp; Citation Help</button>
+      <button class="qa-btn" data-q="contact">Contact Librarian</button>
+    </div>
+
+  </div>
+
+  <div class="medibot-input">
+    <input id="userInput" placeholder="Type a question or keyword (e.g., 'PubMed access')" aria-label="Chat input" />
+    <button class="send-btn" id="sendBtn">Send</button>
+  </div>
+</div>
+
+<script>
+// ======== Configuration ========
+var USE_AI = false; // set true to send user messages to your server-side AI proxy endpoint
+var AI_ENDPOINT = '/api/medibot'; // server-side endpoint (must accept JSON {message: STRING, sessionId: STRING})
+var LIBRARY_CATALOG_URL = 'https://library.kmc.edu.pk/catalog?query='; // replace with your actual catalog search URL
+
+// Predefined local flows and canned replies (use normal quoted strings to avoid edge cases)
+var CANNED = {
+  welcome: "Hello! I'm MediBot — your Khyber Medical College Library assistant. I can help with searching books, accessing HEC e-resources, citation help, and contacting the library. Try: 'Search anatomy', 'How to access PubMed', or use the quick buttons.",
+  timings: "Library Timings:\nMonday–Friday: 8:00 AM – 8:00 PM\nSaturday: 8:00 AM – 2:00 PM\nSunday: Closed\n\nServices:\n• Book Lending & Reference\n• Research Support\n• Wi-Fi & Study Spaces\n• Access to HEC Digital Library",
+  hec: "To access HEC Digital Library, visit: https://www.digitallibrary.hec.gov.pk/.\nIf you are on-campus, you may get direct access via institutional IPs. If off-campus, use remote access via your institutional VPN or proxy if your library provides one. Want help accessing PubMed or ScienceDirect?",
+  citation: "Common citation help:\n• Vancouver style for journals: Author(s). Article title. Journal. Year;Volume(Issue):page-page.\n• Need a formatted example? Tell me the article details (authors, title, journal, year, volume, pages) and I'll format it for you.",
+  contact: "Contact the Library:\nEmail: library@kmc.edu.pk\nPhone: +92-91-XXXXXXX\nVisit: Ground Floor, Khyber Medical College Main Library",
+  searchHelp: "Tell me the book title or topic and I will open a catalog search for you. Example: \"Search anatomy Gray's anatomy\""
+};
+
+// ======== UI helpers ========
+var panel = document.getElementById('medibotPanel');
+var toggle = document.getElementById('medibotToggle');
+var closeBtn = document.getElementById('medibotClose');
+var messagesEl = document.getElementById('messages');
+var userInput = document.getElementById('userInput');
+var sendBtn = document.getElementById('sendBtn');
+var quickActions = document.getElementById('quickActions');
+var badge = document.getElementById('medibotBadge');
+
+var sessionId = Math.random().toString(36).slice(2,10);
+
+function openPanel(){ panel.style.display = 'flex'; toggle.style.display = 'none'; badge.textContent = ''; appendBot(CANNED.welcome); }
+function closePanel(){ panel.style.display = 'none'; toggle.style.display = 'flex'; }
+
+if (toggle) { toggle.addEventListener('click', openPanel); }
+if (closeBtn) { closeBtn.addEventListener('click', closePanel); }
+
+// Quick action buttons
+if (quickActions) {
+  quickActions.addEventListener('click', function(e){
+    var btn = e.target;
+    if (btn && btn.getAttribute && btn.matches('button[data-q]')){
+      var q = btn.getAttribute('data-q');
+      userSends(q);
+    }
+  });
+}
+
+// Send on click or Enter
+if (sendBtn) {
+  sendBtn.addEventListener('click', function(){
+    var text = (userInput && userInput.value) ? userInput.value.trim() : '';
+    if (!text) return;
+    userSends(text);
+  });
+}
+if (userInput) {
+  userInput.addEventListener('keydown', function(e){ if (e.key === 'Enter') { e.preventDefault(); if (sendBtn) sendBtn.click(); } });
+}
+
+// Append messages
+function appendBot(text){
+  var div = document.createElement('div');
+  div.className = 'msg bot';
+  // use textContent to avoid accidental HTML injection
+  div.textContent = text;
+  messagesEl.appendChild(div);
+  messagesEl.scrollTop = messagesEl.scrollHeight;
+}
+function appendUser(text){
+  var div = document.createElement('div');
+  div.className = 'msg user';
+  div.textContent = text;
+  messagesEl.appendChild(div);
+  messagesEl.scrollTop = messagesEl.scrollHeight;
+}
+
+// Basic fuzzy matcher for keywords
+function containsAny(str, arr){
+  if (!str) return false;
+  str = String(str).toLowerCase();
+  for (var i = 0; i < arr.length; i++){
+    if (str.indexOf(arr[i]) !== -1) return true;
+  }
+  return false;
+}
+
+// Main flow when user sends a message
+async function userSends(text){
+  try{
+    appendUser(text);
+    if (userInput) userInput.value = '';
+    var cleaned = (text || '').trim();
+
+    // if user typed 'search' or 'search <term>'
+    if (/^search\s+/i.test(cleaned) || containsAny(cleaned, ['find book','search book','search books','catalog'])){
+      var term = cleaned.replace(/^search\s+/i, '').trim() || cleaned;
+      appendBot('Searching catalog for: "' + (term || 'all') + '" — opening catalog in a new tab...');
+      var target = LIBRARY_CATALOG_URL + encodeURIComponent(term || '');
+      try{ window.open(target, '_blank'); }catch(e){ console.error(e); }
+      return;
+    }
+
+    // Keyword-based replies
+    if (containsAny(cleaned, ['time','timing','open','hours'])){ appendBot(CANNED.timings); return; }
+    if (containsAny(cleaned, ['hec','digital library','digitallibrary','pubmed','science','springer','wiley','access'])){ appendBot(CANNED.hec); return; }
+    if (containsAny(cleaned, ['cite','citation','vancouver','apa','reference','references'])){ appendBot(CANNED.citation); return; }
+    if (containsAny(cleaned, ['contact','phone','email','librarian','visit'])){ appendBot(CANNED.contact); return; }
+    if (containsAny(cleaned, ['book','journal','anatomy','physiology','surgery','medicine','pharmacology'])){ appendBot(CANNED.searchHelp); return; }
+
+    // if no local match and AI enabled, call AI endpoint
+    if (USE_AI){
+      appendBot('Let me think... (using AI)');
+      try{
+        var aiResp = await callAiProxy(cleaned);
+        if (aiResp && aiResp.reply) appendBot(aiResp.reply);
+        else appendBot('Sorry, I could not get a response from the AI.');
+      }catch(err){ console.error(err); appendBot('An error occurred while talking to the AI.'); }
+      return;
+    }
+
+    // Default fallback (local)
+    appendBot('I\'m sorry, I didn\'t quite catch that. Try: "Search anatomy", "Library timings", "Access HEC Digital Library" or ask to contact the librarian.');
+
+  }catch(ex){
+    console.error('userSends error', ex);
+    appendBot('An unexpected error occurred.');
+  }
+}
+
+// ===== AI proxy helper (server required) =====
+async function callAiProxy(message){
+  // This helper expects your server to accept JSON { message, sessionId }
+  // and respond with JSON { reply: string }
+  var res = await fetch(AI_ENDPOINT, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: message, sessionId: sessionId })
+  });
+  if (!res.ok) throw new Error('AI proxy error: ' + res.status);
+  return await res.json();
+}
+
+// Initial badge/intro
+if (badge) badge.textContent = '?';
+
+// Pre-populate first bot message only when opened
+// Accessibility: focus input when open
+var observer = new MutationObserver(function(){ if (panel && panel.style.display != 'none' && userInput) { userInput.focus(); } });
+observer.observe(panel, { attributes: true, attributeFilter: ['style'] });
+
+// Small utility: allow embedding a small help page in the bot
+function openHelpUrl(url){ try{ window.open(url, '_blank'); }catch(e){ console.error(e); } }
+
+</script>
+
+</body>
+</html>
